@@ -999,6 +999,11 @@ fn open_location(path: String) -> CmdResult {
 }
 
 #[tauri::command]
+fn get_platform() -> CmdResult<String> {
+  Ok(std::env::consts::OS.to_string())
+}
+
+#[tauri::command]
 fn get_build_stamp() -> CmdResult<String> {
   Ok(option_env!("TAURON_BUILD_STAMP")
     .unwrap_or("unknown")
@@ -1136,6 +1141,7 @@ pub fn run() -> Result<()> {
     .invoke_handler(tauri::generate_handler![
       list_apps,
       get_proxy_info,
+      get_platform,
       get_build_stamp,
       get_desktop_dir,
       toggle_fullscreen_window,

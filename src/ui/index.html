@@ -147,7 +147,13 @@
       function ExportDialog({ app, open, onClose }) {
         const storageKey = useMemo(() => `tauron_export_path_${app.id}`, [app.id]);
         const nameStorageKey = useMemo(() => `tauron_export_name_${app.id}`, [app.id]);
-        const defaultSuggested = useMemo(() => `${app.name || 'App'}.exe`, [app.name]);
+        const [platform, setPlatform] = useState('windows');
+        const isWindows = platform === 'windows';
+        const defaultSuggested = useMemo(() => `${app.name || 'App'}${isWindows ? '.exe' : ''}`, [app.name, isWindows]);
+
+        useEffect(() => {
+          invoke('get_platform').then(p => setPlatform(p)).catch(() => {});
+        }, []);
 
         const [path, setPath] = useState('');
         const [appName, setAppName] = useState('');
@@ -220,7 +226,7 @@
 
         const baseExeName = () => {
           const safe = String(appName || app.name || 'App').replace(/[^a-zA-Z0-9._-]+/g, '');
-          return `${safe}.exe`;
+          return isWindows ? `${safe}.exe` : safe;
         };
 
         const onOpenLocation = async () => {
@@ -257,7 +263,7 @@
           localStorage.setItem(nameStorageKey, String(appName || ''));
 
           const p = String(path);
-          if (p.startsWith('\\\\wsl.localhost\\') || p.startsWith('\\\\wsl$\\') || p.startsWith('/home/')) {
+          if (isWindows && (p.startsWith('\\\\wsl.localhost\\') || p.startsWith('\\\\wsl$\\') || p.startsWith('/home/'))) {
             alert('Export path points to WSL/UNC location. Windows may refuse to run .exe from there. Choose a Windows drive path, e.g. Desktop.');
             return;
           }
@@ -277,7 +283,8 @@
             return;
           }
 
-          const fullOut = dir + '\\' + base;
+          const sep = isWindows ? '\\' : '/';
+          const fullOut = dir + sep + base;
           await exportTo(fullOut);
         };
 
@@ -427,7 +434,7 @@
                         disabled: exporting,
                         onClick: async () => {
                           const dir = String(path).replace(/[\\/]+$/g, '');
-                          const fullOut = dir + '\\' + collision.base;
+                          const fullOut = dir + (isWindows ? '\\' : '/') + collision.base;
                           setCollision(null);
                           await exportTo(fullOut);
                         }
@@ -442,7 +449,7 @@
                         disabled: exporting,
                         onClick: async () => {
                           const dir = String(path).replace(/[\\/]+$/g, '');
-                          const fullOut = dir + '\\' + collision.next;
+                          const fullOut = dir + (isWindows ? '\\' : '/') + collision.next;
                           setCollision(null);
                           await exportTo(fullOut);
                         }
