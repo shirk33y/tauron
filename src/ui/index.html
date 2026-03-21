@@ -654,10 +654,16 @@
         }, [apps]);
 
         const onAddDirectory = async () => {
-          const picked = await window.__TAURI__.dialog.open({
-            directory: true,
-            multiple: false
-          });
+          let picked;
+          try {
+            picked = await window.__TAURI__.dialog.open({
+              directory: true,
+              multiple: false
+            });
+          } catch (e) {
+            console.error('Dialog error:', e);
+            return;
+          }
           if (!picked) return;
           const dir = Array.isArray(picked) ? picked[0] : picked;
           if (!dir) return;

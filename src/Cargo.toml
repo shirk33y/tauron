@@ -24,7 +24,7 @@ uuid = { version = "1", features = ["v4", "serde"] }
 walkdir = "2"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 
-rolldown = { git = "https://github.com/rolldown/rolldown", rev = "7eceb5976747eb57a331ac1c9ea947c2fd1996c7" }
+rolldown = { git = "https://github.com/rolldown/rolldown", rev = "9e7a9667a3b3c06808bddb04e49707849b52faa2" }
 tokio = { version = "1", features = ["rt-multi-thread"] }
 regex = "1"
 pathdiff = "0.2"

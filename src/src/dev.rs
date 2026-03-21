@@ -169,7 +169,6 @@ fn bundle_with_rolldown(project_dir: &Path, out_dir: &Path, entry: &Path) -> Res
     dir: Some(out_dir.to_string_lossy().to_string()),
     format: Some(OutputFormat::Esm),
     entry_filenames: Some("bundle.js".to_string().into()),
-    css_entry_filenames: Some("bundle.css".to_string().into()),
     asset_filenames: Some("assets/[name][extname]".to_string().into()),
     module_types: Some(module_types),
     treeshake: TreeshakeOptions::Boolean(true),
