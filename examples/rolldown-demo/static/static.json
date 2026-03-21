@@ -1,0 +1,4 @@
+{
+  "source": "static/static.json",
+  "note": "This JSON is served as a copy-only file (not bundled)."
+}

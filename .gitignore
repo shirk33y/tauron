@@ -1,0 +1,35 @@
+# Rust
+target/
+**/target/
+Cargo.lock
+**/*.rs.bk
+
+# Tauron dev output
+.tauron/
+**/.tauron/
+
+# Logs
+*.log
+
+# Build artifacts
+*.exe
+*.dmg
+*.app/
+dist/
+build/
+
+# Node modules (for examples)
+node_modules/
+**/node_modules/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Environment
+.env
+.env.local

@@ -1,0 +1,3 @@
+This file is not imported by JS/CSS.
+It is copied by tauron dev's static asset copier.
+Path: /static/hello.txt

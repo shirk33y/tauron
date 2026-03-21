@@ -1,0 +1,12 @@
+{
+  "package": {
+    "productName": "Hello World"
+  },
+  "tauri": {
+    "windows": [
+      {
+        "title": "Hello World"
+      }
+    ]
+  }
+}

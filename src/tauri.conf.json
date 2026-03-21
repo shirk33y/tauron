@@ -1,0 +1,44 @@
+{
+  "productName": "Tauron",
+  "version": "0.1.0",
+  "identifier": "me.tauron.manager",
+  "build": {
+    "frontendDist": "ui"
+  },
+  "bundle": {
+    "icon": [
+      "icons/icon.ico",
+      "icons/icon.png"
+    ]
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "security": {
+      "csp": null,
+      "capabilities": [
+        {
+          "identifier": "open-mode-fullscreen",
+          "description": "Allow Open-mode remote pages to toggle fullscreen on their own window.",
+          "windows": ["app-*"],
+          "local": false,
+          "remote": {
+            "urls": [
+              "http://localtest.me/*",
+              "http://*.localtest.me/*"
+            ]
+          },
+          "permissions": ["core:window:default"]
+        }
+      ]
+    },
+    "windows": [
+      {
+        "label": "manager",
+        "title": "Tauron",
+        "backgroundColor": "#000000",
+        "width": 1024,
+        "height": 720
+      }
+    ]
+  }
+}

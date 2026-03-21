@@ -1,0 +1,752 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Tauron</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <style>
+      html, body { margin: 0; padding: 0; }
+      #boot {
+        position: fixed;
+        inset: 0;
+        background: #000;
+        color: #e5e5e5;
+        font: 14px/1.4 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+        padding: 16px;
+        white-space: pre-wrap;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-direction: column;
+        gap: 12px;
+      }
+      #boot strong { color: #fff; }
+
+      .spinner {
+        width: 28px;
+        height: 28px;
+        border-radius: 9999px;
+        border: 3px solid rgba(160, 160, 160, 0.25);
+        border-top-color: rgba(160, 160, 160, 0.9);
+        animation: spin 0.9s linear infinite;
+      }
+
+      @keyframes spin {
+        to { transform: rotate(360deg); }
+      }
+    </style>
+  </head>
+  <body class="min-h-screen bg-zinc-950 text-zinc-100">
+    <div id="boot">
+      <div class="spinner"></div>
+      <div><strong>Tauron</strong> loading…</div>
+    </div>
+    <div id="app"></div>
+
+    <script src="https://unpkg.com/preact@10.19.7/dist/preact.umd.js"></script>
+    <script src="https://unpkg.com/preact@10.19.7/hooks/dist/hooks.umd.js"></script>
+
+    <script>
+      const bootEl = document.getElementById('boot');
+      const showBoot = (msg) => {
+        if (!bootEl) return;
+        const safe = String(msg)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;');
+        bootEl.innerHTML = `<div class="spinner"></div><div>${safe}</div>`;
+      };
+      const hideBoot = () => {
+        if (bootEl) bootEl.remove();
+      };
+
+      window.addEventListener('error', (e) => {
+        showBoot(`Tauron UI error:\n${e.message || e.type}`);
+      });
+      window.addEventListener('unhandledrejection', (e) => {
+        showBoot(`Tauron UI unhandled rejection:\n${e.reason || e}`);
+      });
+
+      if (!window.__TAURI__ || !window.__TAURI__.core) {
+        showBoot('Tauron UI: window.__TAURI__ is missing.\nThis usually means the Tauri global API was not injected or the page did not initialize correctly.');
+      }
+
+      const { h, render } = window.preact;
+      const { useEffect, useMemo, useRef, useState } = window.preactHooks;
+
+      const invoke = (cmd, args) => window.__TAURI__.core.invoke(cmd, args);
+
+      function IconPlus(props) {
+        return h(
+          'svg',
+          { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2', class: props.class || '' },
+          h('path', { d: 'M12 5v14' }),
+          h('path', { d: 'M5 12h14' })
+        );
+      }
+
+      function IconDots(props) {
+        return h(
+          'svg',
+          { viewBox: '0 0 24 24', fill: 'currentColor', class: props.class || '' },
+          h('circle', { cx: '5', cy: '12', r: '1.8' }),
+          h('circle', { cx: '12', cy: '12', r: '1.8' }),
+          h('circle', { cx: '19', cy: '12', r: '1.8' })
+        );
+      }
+
+      function Menu({ items, onClose }) {
+        const ref = useRef(null);
+
+        useEffect(() => {
+          const onDoc = (e) => {
+            if (!ref.current) return;
+            if (!ref.current.contains(e.target)) onClose();
+          };
+          document.addEventListener('mousedown', onDoc);
+          return () => document.removeEventListener('mousedown', onDoc);
+        }, [onClose]);
+
+        return h(
+          'div',
+          {
+            ref,
+            class:
+              'absolute right-2 top-10 z-50 w-44 overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950 shadow-2xl'
+          },
+          items.map((it) =>
+            h(
+              'button',
+              {
+                key: it.label,
+                class:
+                  `flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-zinc-900 disabled:opacity-50 ${
+                    it.destructive ? 'text-red-400 hover:text-red-300' : ''
+                  }`,
+                onPointerDown: (e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                },
+                onClick: async (e) => {
+                  // Prevent bubbling to the tile (tile click opens the app).
+                  // Also prevents header menu clicks from triggering other handlers.
+                  e.preventDefault();
+                  e.stopPropagation();
+                  // Close immediately so long-running actions (export/build) don't keep the menu open.
+                  onClose();
+                  await it.onClick();
+                }
+              },
+              it.label
+            )
+          )
+        );
+      }
+
+      function ExportDialog({ app, open, onClose }) {
+        const storageKey = useMemo(() => `tauron_export_path_${app.id}`, [app.id]);
+        const nameStorageKey = useMemo(() => `tauron_export_name_${app.id}`, [app.id]);
+        const defaultSuggested = useMemo(() => `${app.name || 'App'}.exe`, [app.name]);
+
+        const [path, setPath] = useState('');
+        const [appName, setAppName] = useState('');
+        const [startFullscreen, setStartFullscreen] = useState(false);
+        const [exporting, setExporting] = useState(false);
+        const [progress, setProgress] = useState(0);
+        const [collision, setCollision] = useState(null);
+        const progressTimerRef = useRef(null);
+        const exportTokenRef = useRef(0);
+
+        useEffect(() => {
+          if (!open) return;
+          const saved = localStorage.getItem(storageKey);
+          if (saved) {
+            setPath(saved);
+          } else {
+            // Prefer exporting to Windows Desktop to avoid UNC/WSL execution blocking.
+            (async () => {
+              try {
+                const desktop = await invoke('get_desktop_dir');
+                const d = String(desktop || '').replace(/\\+$/g, '').replace(/\/+$/g, '');
+                if (d) {
+                  const p = `${d}\\${defaultSuggested}`;
+                  // Export path should be a directory; store Desktop directory as default.
+                  const dir = `${d}`;
+                  setPath(dir);
+                  localStorage.setItem(storageKey, dir);
+                } else {
+                  setPath('');
+                }
+              } catch (e) {
+                setPath('');
+              }
+            })();
+          }
+
+          const savedName = localStorage.getItem(nameStorageKey);
+          setAppName(savedName || app.name || '');
+          setStartFullscreen(false);
+          setExporting(false);
+          setProgress(0);
+          setCollision(null);
+        }, [open, storageKey, nameStorageKey, defaultSuggested, app.name]);
+
+        const startProgress = () => {
+          setProgress(1);
+          if (progressTimerRef.current) clearInterval(progressTimerRef.current);
+          progressTimerRef.current = setInterval(() => {
+            setProgress((p) => {
+              // Ease toward 90% while export is in flight.
+              if (p >= 90) return p;
+              const bump = p < 30 ? 7 : p < 60 ? 4 : 2;
+              return Math.min(90, p + bump);
+            });
+          }, 250);
+        };
+
+        const stopProgress = () => {
+          if (progressTimerRef.current) {
+            clearInterval(progressTimerRef.current);
+            progressTimerRef.current = null;
+          }
+        };
+
+        useEffect(() => {
+          return () => stopProgress();
+        }, []);
+
+        if (!open) return null;
+
+        const baseExeName = () => {
+          const safe = String(appName || app.name || 'App').replace(/[^a-zA-Z0-9._-]+/g, '');
+          return `${safe}.exe`;
+        };
+
+        const onOpenLocation = async () => {
+          try {
+            await invoke('open_location', { path });
+          } catch (e) {
+            alert(String(e));
+          }
+        };
+
+        const exportTo = async (fullOut) => {
+          localStorage.setItem(storageKey, path);
+          setExporting(true);
+          startProgress();
+          const myToken = ++exportTokenRef.current;
+          try {
+            await invoke('export_app', { id: app.id, out: fullOut, name: String(appName || app.name || ''), fullscreen: !!startFullscreen });
+            if (exportTokenRef.current !== myToken) return;
+            setProgress(100);
+            onClose();
+          } catch (e) {
+            if (exportTokenRef.current !== myToken) return;
+            alert(String(e));
+          } finally {
+            if (exportTokenRef.current !== myToken) return;
+            stopProgress();
+            setExporting(false);
+          }
+        };
+
+        const onExport = async () => {
+          if (!path) return;
+
+          localStorage.setItem(nameStorageKey, String(appName || ''));
+
+          const p = String(path);
+          if (p.startsWith('\\\\wsl.localhost\\') || p.startsWith('\\\\wsl$\\') || p.startsWith('/home/')) {
+            alert('Export path points to WSL/UNC location. Windows may refuse to run .exe from there. Choose a Windows drive path, e.g. Desktop.');
+            return;
+          }
+
+          const dir = p.replace(/[\\/]+$/g, '');
+          const base = baseExeName();
+          localStorage.setItem(storageKey, path);
+
+          try {
+            const sug = await invoke('export_suggest_name', { dir, baseName: base });
+            if (sug && sug.exists) {
+              setCollision({ base, next: sug.next_name });
+              return;
+            }
+          } catch (e) {
+            alert(String(e));
+            return;
+          }
+
+          const fullOut = dir + '\\' + base;
+          await exportTo(fullOut);
+        };
+
+        return h(
+          'div',
+          {
+            class:
+              'fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-6',
+            onMouseDown: (e) => {
+              if (e.target === e.currentTarget) onClose();
+            }
+          },
+          h(
+            'div',
+            { class: 'w-full max-w-xl rounded-2xl border border-zinc-800 bg-zinc-950 p-5 shadow-2xl' },
+            h('div', { class: 'text-lg font-semibold' }, 'Export app'),
+            h('div', { class: 'mt-1 text-sm text-zinc-400' }, 'Create a standalone executable.'),
+
+            h(
+              'div',
+              { class: 'mt-5 space-y-4' },
+              h(
+                'div',
+                null,
+                h('div', { class: 'mb-1 text-xs font-medium text-zinc-400' }, 'App name'),
+                h('input', {
+                  class:
+                    'w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-200',
+                  value: appName,
+                  disabled: exporting,
+                  onInput: (e) => {
+                    const v = e.target.value;
+                    setAppName(v);
+                    localStorage.setItem(nameStorageKey, v);
+                  }
+                })
+              ),
+              h(
+                'div',
+                null,
+                h('div', { class: 'mb-1 text-xs font-medium text-zinc-400' }, 'Export directory'),
+                h(
+                  'div',
+                  { class: 'flex gap-2' },
+                  h('input', {
+                    class:
+                      'flex-1 rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-200 disabled:opacity-60',
+                    value: path,
+                    disabled: exporting,
+                    onInput: (e) => {
+                      const v = e.target.value;
+                      setPath(v);
+                      localStorage.setItem(storageKey, v);
+                    }
+                  }),
+                  h(
+                    'button',
+                    {
+                      class:
+                        'shrink-0 rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-200 hover:bg-zinc-900 disabled:opacity-60',
+                      disabled: exporting || !path,
+                      onClick: async () => {
+                        try {
+                          await invoke('open_location', { path });
+                        } catch (e) {
+                          alert(String(e));
+                        }
+                      }
+                    },
+                    'Open Location'
+                  )
+                )
+              ),
+              h(
+                'label',
+                { class: 'flex items-center gap-2 text-sm text-zinc-300' },
+                h('input', {
+                  type: 'checkbox',
+                  checked: startFullscreen,
+                  disabled: exporting,
+                  onChange: (e) => setStartFullscreen(!!e.target.checked)
+                }),
+                'Start fullscreen'
+              )
+            ),
+
+            h(
+              'div',
+              { class: 'mt-6 flex items-center justify-end gap-2' },
+              h(
+                'button',
+                {
+                  class:
+                    'rounded-xl border border-zinc-800 bg-zinc-950 px-4 py-2 text-sm font-medium text-zinc-200 hover:bg-zinc-900',
+                  onClick: onClose
+                },
+                'Cancel'
+              ),
+              h(
+                'button',
+                {
+                  class:
+                    'rounded-xl bg-orange-500 px-4 py-2 text-sm font-semibold text-white hover:bg-orange-400 disabled:opacity-60',
+                  disabled: exporting || !path,
+                  onClick: onExport
+                },
+                exporting ? `Exporting… ${progress}%` : 'Export'
+              )
+            )
+          ),
+          collision
+            ? h(
+                'div',
+                {
+                  class: 'fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-6',
+                  onMouseDown: (e) => {
+                    if (e.target === e.currentTarget) setCollision(null);
+                  }
+                },
+                h(
+                  'div',
+                  { class: 'w-full max-w-lg rounded-2xl border border-zinc-800 bg-zinc-950 p-5 shadow-2xl' },
+                  h('div', { class: 'text-lg font-semibold' }, 'File exists'),
+                  h(
+                    'div',
+                    { class: 'mt-2 text-sm text-zinc-300' },
+                    `${collision.base} already exists in the selected directory.`
+                  ),
+                  h(
+                    'div',
+                    { class: 'mt-5 flex items-center justify-end gap-2' },
+                    h(
+                      'button',
+                      {
+                        class:
+                          'rounded-xl border border-zinc-800 bg-zinc-950 px-4 py-2 text-sm font-medium text-zinc-200 hover:bg-zinc-900',
+                        disabled: exporting,
+                        onClick: () => setCollision(null)
+                      },
+                      'Cancel'
+                    ),
+                    h(
+                      'button',
+                      {
+                        class:
+                          'rounded-xl border border-zinc-800 bg-zinc-950 px-4 py-2 text-sm font-medium text-zinc-200 hover:bg-zinc-900 disabled:opacity-60',
+                        disabled: exporting,
+                        onClick: async () => {
+                          const dir = String(path).replace(/[\\/]+$/g, '');
+                          const fullOut = dir + '\\' + collision.base;
+                          setCollision(null);
+                          await exportTo(fullOut);
+                        }
+                      },
+                      'Overwrite'
+                    ),
+                    h(
+                      'button',
+                      {
+                        class:
+                          'rounded-xl bg-orange-500 px-4 py-2 text-sm font-semibold text-white hover:bg-orange-400 disabled:opacity-60',
+                        disabled: exporting,
+                        onClick: async () => {
+                          const dir = String(path).replace(/[\\/]+$/g, '');
+                          const fullOut = dir + '\\' + collision.next;
+                          setCollision(null);
+                          await exportTo(fullOut);
+                        }
+                      },
+                      `Save as ${collision.next}`
+                    )
+                  )
+                )
+              )
+            : null
+        );
+      }
+
+      function AppTile({ app, onRefresh }) {
+        const [openMenu, setOpenMenu] = useState(false);
+        const [openExport, setOpenExport] = useState(false);
+
+        const status = String(app.build_state || 'error');
+        const statusTitle =
+          (app.build_message && String(app.build_message)) ||
+          (status === 'ok'
+            ? 'Build: OK'
+            : status === 'building'
+              ? 'Build: in progress'
+              : 'Build: error');
+        const statusClass =
+          status === 'ok'
+            ? 'bg-emerald-500'
+            : status === 'building'
+              ? 'bg-orange-500 animate-pulse'
+              : 'bg-red-500';
+
+        const menuItems = useMemo(
+          () => [
+            {
+              label: 'Open in browser',
+              onClick: () => invoke('open_in_browser', { id: app.id })
+            },
+            {
+              label: 'Edit',
+              onClick: async () => {
+                const name = prompt('App name', app.name);
+                if (!name) return;
+                await invoke('edit_app', { id: app.id, name });
+                await onRefresh();
+              }
+            },
+            {
+              label: 'Build',
+              onClick: async () => {
+                try {
+                  await invoke('build_app', { id: app.id });
+                } catch (e) {
+                  // build error is surfaced via status indicator tooltip
+                }
+                await onRefresh();
+              }
+            },
+            {
+              label: 'Export…',
+              onClick: async () => {
+                setOpenExport(true);
+              }
+            },
+            {
+              label: 'Delete',
+              destructive: true,
+              onClick: async () => {
+                const dlg = window.__TAURI__ && window.__TAURI__.dialog;
+                const ok = dlg && typeof dlg.confirm === 'function'
+                  ? await dlg.confirm(`Delete ${app.name}?`)
+                  : confirm(`Delete ${app.name}?`);
+                if (!ok) return;
+                await invoke('delete_app', { id: app.id });
+                await onRefresh();
+              }
+            }
+          ],
+          [app.id, app.name, onRefresh]
+        );
+
+        return h(
+          window.preact.Fragment,
+          null,
+          h(
+            'div',
+            {
+              class:
+                'group relative cursor-pointer overflow-visible rounded-2xl border border-zinc-800 bg-zinc-950/60 p-4 hover:border-zinc-700 hover:bg-zinc-950',
+              onClick: () => invoke('open_app_window', { id: app.id })
+            },
+            h(
+              'div',
+              { class: 'flex items-start justify-between gap-2' },
+              h(
+                'div',
+                { class: 'min-w-0' },
+                h(
+                  'div',
+                  { class: 'flex min-w-0 items-center gap-2' },
+                  h('span', {
+                    class: `inline-block h-3 w-3 shrink-0 rounded-full ${statusClass}`,
+                    title: statusTitle
+                  }),
+                  h('div', { class: 'truncate text-base font-semibold tracking-tight select-none cursor-inherit' }, app.name)
+                ),
+                h(
+                  'a',
+                  {
+                    class: 'truncate text-xs text-zinc-400 hover:text-zinc-200',
+                    href: '#',
+                    onClick: (e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      invoke('open_in_browser', { id: app.id });
+                    }
+                  },
+                  app.url
+                )
+              ),
+              h(
+                'button',
+                {
+                  class:
+                    'relative rounded-lg p-2 text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200',
+                  onPointerDown: (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                  },
+                  onClick: (e) => {
+                    e.stopPropagation();
+                    setOpenMenu((v) => !v);
+                  }
+                },
+                h(IconDots, { class: 'h-5 w-5' })
+              )
+            ),
+            openMenu && h(Menu, { items: menuItems, onClose: () => setOpenMenu(false) })
+          ),
+          h(ExportDialog, { app, open: openExport, onClose: () => setOpenExport(false) })
+        );
+      }
+
+      function App() {
+        const [apps, setApps] = useState([]);
+        const [proxy, setProxy] = useState(null);
+        const [loading, setLoading] = useState(true);
+        const [openAddMenu, setOpenAddMenu] = useState(false);
+        const pollRef = useRef(null);
+        const [buildStamp, setBuildStamp] = useState('');
+
+        const buildDate = useMemo(() => {
+          const n = Number(buildStamp);
+          if (!Number.isFinite(n) || n <= 0) return '';
+          // ISO-8601
+          return new Date(n * 1000).toISOString();
+        }, [buildStamp]);
+
+        const refresh = async () => {
+          const [appsRes, proxyRes] = await Promise.all([
+            invoke('list_apps'),
+            invoke('get_proxy_info')
+          ]);
+          setApps(appsRes);
+          setProxy(proxyRes);
+        };
+
+        useEffect(() => {
+          (async () => {
+            try {
+              await refresh();
+              try {
+                const s = await invoke('get_build_stamp');
+                setBuildStamp(String(s));
+              } catch (e) {
+                // ignore
+              }
+            } finally {
+              setLoading(false);
+            }
+          })();
+        }, []);
+
+        useEffect(() => {
+          const anyBuilding = (apps || []).some((a) => String(a.build_state) === 'building');
+          if (!anyBuilding) {
+            if (pollRef.current) {
+              clearInterval(pollRef.current);
+              pollRef.current = null;
+            }
+            return;
+          }
+
+          if (pollRef.current) return;
+          pollRef.current = setInterval(async () => {
+            try {
+              await refresh();
+            } catch (e) {
+              // ignore transient errors (e.g. proxy restart)
+            }
+          }, 1000);
+
+          return () => {
+            if (pollRef.current) {
+              clearInterval(pollRef.current);
+              pollRef.current = null;
+            }
+          };
+        }, [apps]);
+
+        const onAddDirectory = async () => {
+          const picked = await window.__TAURI__.dialog.open({
+            directory: true,
+            multiple: false
+          });
+          if (!picked) return;
+          const dir = Array.isArray(picked) ? picked[0] : picked;
+          if (!dir) return;
+          try {
+            await invoke('add_app', { dir });
+            await refresh();
+          } catch (e) {
+            alert(String(e));
+          }
+        };
+
+        const onAddUrl = async () => {
+          const url = prompt('URL (e.g. discord.com or https://discord.com)');
+          if (!url) return;
+          try {
+            await invoke('add_url', { url });
+            await refresh();
+          } catch (e) {
+            alert(String(e));
+          }
+        };
+
+        return h(
+          'div',
+          { class: 'min-h-screen' },
+          h(
+            'div',
+            { class: 'bg-[#181a1b]' },
+            h(
+              'div',
+              { class: 'mx-auto flex max-w-6xl items-center gap-4 px-6 py-2' },
+              h('img', {
+                src: 'tauron-text.png',
+                alt: 'Tauron',
+                title: buildDate ? `build: ${buildDate}` : 'Tauron',
+                class: 'h-8 w-auto select-none'
+              }),
+              h('div', { class: 'flex-1' }),
+              h(
+                'div',
+                { class: 'relative' },
+                h(
+                  'button',
+                  {
+                    class:
+                      'inline-flex items-center gap-2 rounded-xl bg-orange-500 px-4 py-1 text-sm font-semibold text-white shadow hover:bg-orange-400',
+                    onClick: () => setOpenAddMenu((v) => !v)
+                  },
+                  h(IconPlus, { class: 'h-4 w-4' }),
+                  'Add app'
+                ),
+                openAddMenu &&
+                  h(Menu, {
+                    items: [
+                      { label: 'Add directory', onClick: onAddDirectory },
+                      { label: 'Add URL', onClick: onAddUrl }
+                    ],
+                    onClose: () => setOpenAddMenu(false)
+                  })
+              )
+            )
+          ),
+
+          h(
+            'div',
+            { class: 'mx-auto max-w-6xl px-6 py-8' },
+            loading
+              ? h('div', { class: 'text-zinc-400' }, 'Loading…')
+              : apps.length === 0
+                ? h(
+                    'div',
+                    {
+                      class:
+                        'rounded-2xl border border-zinc-800 bg-zinc-950/40 p-8 text-center text-zinc-300'
+                    },
+                    h('div', { class: 'text-lg font-semibold' }, 'No apps yet'),
+                    h('div', { class: 'mt-2 text-sm text-zinc-400' }, 'Click “Add app” and choose a folder that contains an index.html.')
+                  )
+                : h(
+                    'div',
+                    { class: 'grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3' },
+                    apps.map((app) => h(AppTile, { key: app.id, app, onRefresh: refresh }))
+                  )
+          )
+        );
+      }
+
+      render(h(App), document.getElementById('app'));
+      hideBoot();
+    </script>
+  </body>
+</html>

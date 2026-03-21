@@ -1,0 +1,51 @@
+[package]
+name = "tauron"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "Tauron"
+path = "src/main.rs"
+
+[[bin]]
+name = "TauronRuntime"
+path = "src/runtime_main.rs"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+notify = "6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tiny_http = "0.12"
+open = "5"
+directories = "6"
+uuid = { version = "1", features = ["v4", "serde"] }
+walkdir = "2"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+rolldown = { git = "https://github.com/rolldown/rolldown", rev = "7eceb5976747eb57a331ac1c9ea947c2fd1996c7" }
+tokio = { version = "1", features = ["rt-multi-thread"] }
+regex = "1"
+pathdiff = "0.2"
+rustc-hash = "2"
+
+tauri = { version = "2" }
+tauri-plugin-dialog = "2"
+tauri-plugin-global-shortcut = "2"
+
+# SWC (TS -> JS)
+swc_common = "18.0.1"
+swc_ecma_ast = "20.0.1"
+swc_ecma_codegen = "23.0.0"
+swc_ecma_parser = "33.0.1"
+swc_ecma_transforms_base = "36.0.1"
+swc_ecma_transforms_react = "40.0.0"
+swc_ecma_transforms_typescript = "40.0.0"
+swc_ecma_visit = "20.0.0"
+
+[build-dependencies]
+tauri-build = { version = "2" }
+base64 = "0.22"
+png = "0.17"
+winres = "0.1"

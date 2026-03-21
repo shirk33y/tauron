@@ -1,0 +1,11 @@
+{
+  "name": "rolldown-demo",
+  "features": [
+    "TSX entry (src/main.tsx)",
+    "Single JS bundle (bundle.js)",
+    "Single CSS bundle (bundle.css)",
+    "CSS url() assets copied to assets/",
+    "JS imported assets copied to assets/",
+    "Static files copied by copy_static_assets()"
+  ]
+}
