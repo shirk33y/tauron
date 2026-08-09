@@ -1,3 +1,5 @@
+<!-- project-index-summary: Rapid development of Tauri apps -->
+
 # Tauron ⚡
 
 **Ship desktop apps without touching Rust.**
